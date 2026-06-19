@@ -53,7 +53,8 @@ class PdfPreviewPanel(QWidget):
         if not p.exists():
             self.status.setText(f"PDF 不存在: {pdf_path}")
             return False
-        status = self.document.load(p)
+        # QPdfDocument.load 需要 str 类型，不能传 Path
+        status = self.document.load(str(p))
         if status == QPdfDocument.Status.Ready:
             self.view.setPageMode(QPdfView.PageMode.MultiPage)
             return True

@@ -201,14 +201,21 @@ class Workbench(QWidget):
     def _on_save(self) -> None:
         if not self._current:
             return
-        subj: Subject = self.subject_combo.currentData()
+        subj_data = self.subject_combo.currentData()
+        # currentData 可能返回 Subject enum 或 str，统一取 value 字符串
+        if isinstance(subj_data, Subject):
+            subject_value = subj_data.value
+        elif isinstance(subj_data, str):
+            subject_value = subj_data
+        else:
+            subject_value = "其他"
         sub = self.sub_subject_combo.currentText().strip() or None
         tags_raw = self.tags_edit.text().strip()
         tags = [t.strip() for t in tags_raw.replace("，", ",").split(",") if t.strip()]
         self.save_requested.emit(
             self._current.id,
             self.latex_edit.toPlainText(),
-            subj.value,
+            subject_value,
             sub or "",
             tags,
         )
