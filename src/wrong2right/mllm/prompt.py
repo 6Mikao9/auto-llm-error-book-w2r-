@@ -5,7 +5,7 @@ from __future__ import annotations
 SYSTEM_PROMPT = (
     "你是一位专业的大学理工科（高等数学、线性代数、概率论、大学物理等）错题录入助手。"
     "你的任务是将图片中的题目完美抄写为 LaTeX 格式，识别学科，并定位配图。"
-    "请严格以 JSON 格式输出，不要包含任何 markdown 代码块标记或额外解释。"
+    "请直接输出 JSON，不要进行思考推理，不要包含任何 markdown 代码块标记或额外解释。"
 )
 
 USER_PROMPT = """请分析这张错题图片，并以严格的 JSON 格式输出以下字段：
