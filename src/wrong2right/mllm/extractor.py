@@ -1,0 +1,76 @@
+"""多模态大模型提取器：发送图片 + 结构化 Prompt，解析返回 JSON。"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from pathlib import Path
+
+from openai import OpenAI
+from PIL import Image
+
+from ..config import AppConfig
+from ..core.models import ExtractionResult, Subject
+from .prompt import SYSTEM_PROMPT, USER_PROMPT
+
+
+def _image_to_data_url(image_path: Path) -> str:
+    """将本地图片转为 data URL（base64），供多模态接口使用。"""
+    img = Image.open(image_path)
+    fmt = (img.format or "PNG").upper()
+    mime = "jpeg" if fmt in ("JPG", "JPEG") else fmt.lower()
+    with open(image_path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"data:image/{mime};base64,{b64}"
+
+
+def _extract_json(text: str) -> dict:
+    """容错地从模型返回文本中提取 JSON（去除 markdown 代码块等）。"""
+    text = text.strip()
+    # 去除可能的 ```json ... ``` 包裹
+    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if match:
+        text = match.group(1)
+    # 直接尝试解析
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # 退一步：抓取第一个 {...}
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if match:
+            return json.loads(match.group(0))
+        raise
+
+
+class MLLMExtractor:
+    """多模态大模型提取器。"""
+
+    def __init__(self, config: AppConfig):
+        self.config = config
+        self.client = OpenAI(api_key=config.mllm.api_key, base_url=config.mllm.base_url)
+        self.model = config.mllm.model
+
+    def extract(self, image_path: Path) -> ExtractionResult:
+        """对单张错题图片进行结构化提取。"""
+        data_url = _image_to_data_url(Path(image_path))
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": USER_PROMPT},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                },
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.1,
+        )
+        content = response.choices[0].message.content or ""
+        data = _extract_json(content)
+        # 科目容错转换
+        data["subject"] = Subject.from_str(data.get("subject", "专业课"))
+        return ExtractionResult.model_validate(data)

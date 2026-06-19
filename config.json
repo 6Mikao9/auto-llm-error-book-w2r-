@@ -1,0 +1,10 @@
+{
+  "mllm": {
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "model": "qwen-vl-max"
+  },
+  "latex": {
+    "engine": "xelatex"
+  },
+  "data_dir": "data"
+}
