@@ -32,17 +32,18 @@ def crop_figure(
     image_path: Path,
     bbox: list[float],
     output_path: Path,
-    padding: int = 8,
+    expand_ratio: float = 0.2,
 ) -> Path:
     """按 Qwen3.7-Plus 原生 0-1000 归一化 bbox 从原图裁剪配图并保存为 PNG。
 
     使用官方逆映射公式: x_px = round(x/1000 * (W-1))
+    裁剪区域按 expand_ratio 比例向四周扩大，确保把整张配图完整塞进去。
 
     Args:
         image_path: 原图路径
         bbox: [x1, y1, x2, y2]，归一化到 [0, 1000]
         output_path: 裁剪图保存路径
-        padding: 四周留白像素，避免裁太紧
+        expand_ratio: 向四周扩大的比例(0.2=扩大20%)，确保完整包含配图
 
     Returns:
         保存后的配图路径
@@ -67,10 +68,24 @@ def crop_figure(
     y2_n = max(0.0, min(float(NORMALIZED_MAX), y2_n))
 
     # Qwen3.7-Plus 原生逆映射公式
-    x1 = max(0, _to_pixel(x1_n, w) - padding)
-    y1 = max(0, _to_pixel(y1_n, h) - padding)
-    x2 = min(w, _to_pixel(x2_n, w) + padding)
-    y2 = min(h, _to_pixel(y2_n, h) + padding)
+    px_x1 = _to_pixel(x1_n, w)
+    px_y1 = _to_pixel(y1_n, h)
+    px_x2 = _to_pixel(x2_n, w)
+    px_y2 = _to_pixel(y2_n, h)
+
+    # 按比例向四周扩大裁剪区域（确保完整包含配图）
+    box_w = px_x2 - px_x1
+    box_h = px_y2 - px_y1
+    expand_x = int(box_w * expand_ratio)
+    expand_y = int(box_h * expand_ratio)
+    # 至少扩大 10 像素
+    expand_x = max(expand_x, 10)
+    expand_y = max(expand_y, 10)
+
+    x1 = max(0, px_x1 - expand_x)
+    y1 = max(0, px_y1 - expand_y)
+    x2 = min(w, px_x2 + expand_x)
+    y2 = min(h, px_y2 + expand_y)
 
     if x2 <= x1 or y2 <= y1:
         raise ValueError(
@@ -78,9 +93,10 @@ def crop_figure(
         )
 
     logger.info(
-        "裁剪配图(Qwen原生公式): 原图 %dx%d, bbox=[%.0f,%.0f,%.0f,%.0f]/1000, "
-        "像素=(%d,%d,%d,%d), 尺寸=%dx%d",
-        w, h, x1_n, y1_n, x2_n, y2_n, x1, y1, x2, y2, x2 - x1, y2 - y1,
+        "裁剪配图(Qwen原生+扩大%.0f%%): 原图 %dx%d, bbox=[%.0f,%.0f,%.0f,%.0f]/1000, "
+        "原始框=%dx%d, 扩大=%d/%d像素, 最终=(%d,%d,%d,%d) %dx%d",
+        expand_ratio * 100, w, h, x1_n, y1_n, x2_n, y2_n,
+        box_w, box_h, expand_x, expand_y, x1, y1, x2, y2, x2 - x1, y2 - y1,
     )
 
     cropped = img.crop((x1, y1, x2, y2))
