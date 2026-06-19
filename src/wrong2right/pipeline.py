@@ -32,58 +32,70 @@ def process_image(
     config: AppConfig,
     store: ProblemStore | None = None,
     compile_preview: bool = True,
-) -> Problem:
-    """处理单张错题图片：识别 → 裁剪 → (可选)入库 → (可选)编译预览PDF。"""
+) -> list[Problem]:
+    """处理一张错题图片：识别所有错题 → 逐题裁剪配图 → 入库 → (可选)编译预览。
+
+    一张图片可能含多道题，仅处理有错误标记的错题，返回错题列表（可能为空）。
+    """
     image_path = Path(image_path).resolve()
     if not image_path.exists():
         raise FileNotFoundError(f"图片不存在: {image_path}")
 
     _, images_dir, output_dir = _resolve_dirs(config)
 
-    # 1. 大模型识别
+    # 1. 大模型识别（返回多道错题）
     extractor = MLLMExtractor(config)
-    print(f"[1/3] 正在调用大模型识别 {image_path.name} ...")
-    result = extractor.extract(image_path)
-    print(
-        f"      科目: {result.subject.value}"
-        + (f" / {result.sub_subject}" if result.sub_subject else "")
-        + f" | 含配图: {result.has_figure}"
-    )
+    logger.info("调用大模型识别 %s", image_path.name)
+    results = extractor.extract_all(image_path)
+    if not results:
+        logger.info("图片中未发现错题（无错误标记）: %s", image_path.name)
+        return []
 
-    # 2. 配图裁剪
-    figure_path: str | None = None
-    if result.has_figure and result.figure_bbox:
-        fig_name = f"fig_{uuid.uuid4().hex[:8]}.png"
-        fig_out = images_dir / fig_name
-        print(f"[2/3] 裁剪配图 → {fig_out.name}")
-        crop_figure(image_path, result.figure_bbox, fig_out)
-        figure_path = str(fig_out)
-    else:
-        print("[2/3] 无配图，跳过裁剪")
+    problems: list[Problem] = []
+    for idx, result in enumerate(results, start=1):
+        logger.info(
+            "  错题%d: %s/%s tags=%s",
+            idx, result.subject.value, result.sub_subject, result.knowledge_tags,
+        )
+        # 2. 配图裁剪
+        figure_path: str | None = None
+        if result.has_figure and result.figure_bbox:
+            fig_name = f"fig_{uuid.uuid4().hex[:8]}.png"
+            fig_out = images_dir / fig_name
+            logger.debug("裁剪配图 → %s", fig_out.name)
+            try:
+                crop_figure(image_path, result.figure_bbox, fig_out)
+                figure_path = str(fig_out)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("配图裁剪失败，跳过: %s", e)
 
-    problem = Problem(
-        id=uuid.uuid4().hex[:12],
-        subject=result.subject,
-        sub_subject=result.sub_subject,
-        knowledge_tags=result.knowledge_tags,
-        latex_content=result.latex_content,
-        figure_path=figure_path,
-        source_image=str(image_path),
-    )
+        problem = Problem(
+            id=uuid.uuid4().hex[:12],
+            subject=result.subject,
+            sub_subject=result.sub_subject,
+            knowledge_tags=result.knowledge_tags,
+            latex_content=result.latex_content,
+            error_mark=result.error_mark,
+            figure_path=figure_path,
+            source_image=str(image_path),
+        )
+        problems.append(problem)
 
     # 3. 入库
     if store is not None:
-        store.add(problem)
-        print(f"[3/3] 已入库 (id={problem.id})")
-    else:
-        print("[3/3] 未提供存储，跳过入库")
+        for p in problems:
+            store.add(p)
+        logger.info("已入库 %d 道错题", len(problems))
 
-    # 4. 可选：编译单题预览
-    if compile_preview:
-        preview_pdf = export_to_pdf([problem], config, output_dir / "preview.pdf")
-        print(f"      预览 PDF → {preview_pdf}")
+    # 4. 可选：编译预览
+    if compile_preview and problems:
+        try:
+            preview_pdf = export_to_pdf(problems, config, output_dir / "preview.pdf")
+            logger.info("预览 PDF → %s", preview_pdf)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("预览编译失败: %s", e)
 
-    return problem
+    return problems
 
 
 def export_to_pdf(

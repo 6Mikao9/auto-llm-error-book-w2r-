@@ -18,10 +18,10 @@ logger = logging.getLogger("wrong2right.gui.worker")
 
 
 class ExtractWorker(QObject):
-    """异步识别单张错题图片。"""
+    """异步识别一张错题图片（可能含多道错题）。"""
 
-    finished = Signal(Problem)   # 成功
-    failed = Signal(str)         # 失败原因
+    finished = Signal(list)   # 成功，传 list[Problem]
+    failed = Signal(str)      # 失败原因
 
     def __init__(self, image_path: str, config: AppConfig, store: ProblemStore):
         super().__init__()
@@ -32,14 +32,14 @@ class ExtractWorker(QObject):
     def run(self) -> None:
         logger.info("Worker 开始处理图片: %s", self.image_path)
         try:
-            problem = process_image(
+            problems = process_image(
                 self.image_path,
                 self.config,
                 store=self.store,
                 compile_preview=False,
             )
-            logger.info("Worker 处理完成: id=%s", problem.id)
-            self.finished.emit(problem)
+            logger.info("Worker 处理完成: %d 道错题", len(problems))
+            self.finished.emit(problems)
         except Exception as e:  # noqa: BLE001
             tb = traceback.format_exc()
             logger.error("Worker 处理失败:\n%s", tb)

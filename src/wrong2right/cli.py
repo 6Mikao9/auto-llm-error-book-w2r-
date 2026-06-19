@@ -37,20 +37,24 @@ def _cmd_add(args, config) -> int:
     setup_logging(Path.cwd() / config.data_dir / "logs")
     store = ProblemStore(_store_path(config))
     try:
-        problem = process_image(
+        problems = process_image(
             args.image, config, store=store, compile_preview=not args.no_preview
         )
     except FileNotFoundError as e:
         print(f"错误: {e}", file=sys.stderr)
         return 1
-    print("\n========== 已添加错题 ==========")
-    print(f"ID    : {problem.id}")
-    print(f"科目  : {problem.subject.value}", end="")
-    if problem.sub_subject:
-        print(f" / {problem.sub_subject}", end="")
-    print()
-    if problem.knowledge_tags:
-        print(f"知识点: {', '.join(problem.knowledge_tags)}")
+    if not problems:
+        print("\n========== 未发现错题 ==========")
+        print("图片中没有识别到错误标记（叉号/红笔批注等），可能所有题都做对了。")
+        return 0
+    print(f"\n========== 已添加 {len(problems)} 道错题 ==========")
+    for i, p in enumerate(problems, 1):
+        print(f"[{i}] ID: {p.id}  {p.subject.value}", end="")
+        if p.sub_subject:
+            print(f" / {p.sub_subject}", end="")
+        if p.knowledge_tags:
+            print(f"  知识点: {', '.join(p.knowledge_tags)}", end="")
+        print()
     return 0
 
 

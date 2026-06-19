@@ -124,17 +124,21 @@ class ImportPage(QWidget):
         self._update_progress()
 
         worker = ExtractWorker(image_path, self.config, self.store)
-        # 用 lambda 绑定 item 引用，处理完成后更新该项状态
-        worker.finished.connect(lambda p, it=item: self._on_done(p, it))
+        worker.finished.connect(lambda problems, it=item: self._on_done(problems, it))
         worker.failed.connect(lambda e, it=item: self._on_fail(e, it))
         thread = run_in_thread(worker)
         self._workers.append((worker, thread))
 
-    def _on_done(self, problem, item: QListWidgetItem) -> None:
-        item.setText(f"✅ {problem.subject.value}/{problem.sub_subject or ''} - {Path(problem.source_image).name}")
+    def _on_done(self, problems: list, item: QListWidgetItem) -> None:
+        if not problems:
+            item.setText("⚪ 未发现错题（无错误标记，可能都做对了）")
+        else:
+            names = [f"{p.subject.value}/{p.sub_subject or ''}" for p in problems]
+            item.setText(f"✅ {len(problems)}道错题: {', '.join(names)}")
+            for p in problems:
+                self.problem_imported.emit(p.id)
         self._pending -= 1
         self._update_progress()
-        self.problem_imported.emit(problem.id)
 
     def _on_fail(self, err: str, item: QListWidgetItem) -> None:
         item.setText(f"❌ 失败: {err[:60]}")

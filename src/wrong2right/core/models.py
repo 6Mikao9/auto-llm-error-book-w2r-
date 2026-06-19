@@ -49,7 +49,7 @@ def sub_subjects_of(subject: Subject) -> list[str]:
 
 
 class ExtractionResult(BaseModel):
-    """多模态大模型单次提取的结构化结果。"""
+    """多模态大模型单次提取的一道错题结果。"""
 
     subject: Subject
     sub_subject: str | None = Field(
@@ -59,11 +59,20 @@ class ExtractionResult(BaseModel):
         default_factory=list, description="具体知识点标签，可动态增加"
     )
     latex_content: str = Field(description="题目完整文字与公式的 LaTeX 代码")
+    error_mark: str | None = Field(
+        default=None, description="错误标记类型，如红叉/红色圈注/错字批注"
+    )
     has_figure: bool = False
     figure_bbox: list[float] | None = Field(
         default=None,
         description="配图边界框 [x1,y1,x2,y2]，归一化到 [0,1000]",
     )
+
+
+class ExtractionResponse(BaseModel):
+    """大模型对一张图片的完整提取结果（可能含多道错题）。"""
+
+    problems: list[ExtractionResult] = Field(default_factory=list)
 
 
 class Problem(BaseModel):
@@ -74,6 +83,7 @@ class Problem(BaseModel):
     sub_subject: str | None = None
     knowledge_tags: list[str] = Field(default_factory=list)
     latex_content: str
+    error_mark: str | None = None
     figure_path: str | None = None
     source_image: str
     is_favorite: bool = False

@@ -12,7 +12,7 @@ from openai import OpenAI
 from PIL import Image
 
 from ..config import AppConfig
-from ..core.models import ExtractionResult, Subject
+from ..core.models import ExtractionResult, ExtractionResponse, Subject
 from .prompt import SYSTEM_PROMPT, USER_PROMPT
 
 logger = logging.getLogger("wrong2right.mllm")
@@ -62,8 +62,11 @@ class MLLMExtractor:
         self.client = OpenAI(api_key=config.mllm.api_key, base_url=config.mllm.base_url)
         self.model = config.mllm.model
 
-    def extract(self, image_path: Path) -> ExtractionResult:
-        """对单张错题图片进行结构化提取。"""
+    def extract_all(self, image_path: Path) -> list[ExtractionResult]:
+        """对一张错题图片进行结构化提取，返回所有错题列表（可能为空）。
+
+        一张图片可能含多道题，仅返回有错误标记的错题。
+        """
         logger.info("开始识别图片: %s", image_path)
         data_url = _image_to_data_url(Path(image_path))
         response = self.client.chat.completions.create(
@@ -80,20 +83,31 @@ class MLLMExtractor:
             ],
             response_format={"type": "json_object"},
             temperature=0.1,
-            # qwen3.7-plus 属 Qwen3 系列，关闭 thinking 以保证 JSON 纯净、
-            # 降低延迟并避免 <think> 标签占用输出 token 预算导致截断。
             extra_body={"enable_thinking": False},
-            # 防止长公式题目（含多步推导）输出被截断
-            max_tokens=4096,
+            max_tokens=8192,
         )
         content = response.choices[0].message.content or ""
-        logger.debug("模型原始返回: %s", content[:500])
+        logger.debug("模型原始返回: %s", content[:800])
         data = _extract_json(content)
-        # 科目容错转换
-        data["subject"] = Subject.from_str(data.get("subject", "其他"))
-        result = ExtractionResult.model_validate(data)
+
+        # 兼容两种返回格式：{"problems": [...]} 或直接 {...}(单题)
+        if "problems" in data:
+            problems_data = data["problems"]
+        else:
+            # 旧格式单题兜底
+            problems_data = [data] if data.get("subject") else []
+
+        results: list[ExtractionResult] = []
+        for item in problems_data:
+            item["subject"] = Subject.from_str(item.get("subject", "其他"))
+            try:
+                results.append(ExtractionResult.model_validate(item))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("解析某道错题失败，跳过: %s", e)
+
         logger.info(
-            "识别完成: subject=%s sub=%s tags=%s",
-            result.subject.value, result.sub_subject, result.knowledge_tags,
+            "识别完成: 共 %d 道错题 %s",
+            len(results),
+            [(r.subject.value, r.sub_subject) for r in results],
         )
-        return result
+        return results

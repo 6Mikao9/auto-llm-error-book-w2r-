@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS problems (
     sub_subject     TEXT,
     knowledge_tags  TEXT NOT NULL DEFAULT '[]',
     latex_content   TEXT NOT NULL,
+    error_mark      TEXT,
     figure_path     TEXT,
     source_image    TEXT NOT NULL,
     is_favorite     INTEGER NOT NULL DEFAULT 0,
@@ -49,6 +50,16 @@ class ProblemStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+        # 数据库迁移：为旧表补充 error_mark 列
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """向前兼容：检查并补充新增列。"""
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(problems)")}
+        if "error_mark" not in cols:
+            self._conn.execute("ALTER TABLE problems ADD COLUMN error_mark TEXT")
+            self._conn.commit()
+            logger.info("数据库迁移：已添加 error_mark 列")
 
     def close(self) -> None:
         self._conn.close()
@@ -63,22 +74,23 @@ class ProblemStore:
         """新增一道错题。若 id 已存在则忽略。"""
         with self._lock:
             self._conn.execute(
-                "INSERT OR IGNORE INTO problems "
-                "(id, subject, sub_subject, knowledge_tags, latex_content, "
-                " figure_path, source_image, is_favorite, is_exported, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    problem.id,
-                    problem.subject.value,
-                    problem.sub_subject,
-                    json.dumps(problem.knowledge_tags, ensure_ascii=False),
-                    problem.latex_content,
-                    problem.figure_path,
-                    problem.source_image,
-                    int(problem.is_favorite),
-                    int(problem.is_exported),
-                    problem.created_at.isoformat(),
-                ),
+            "INSERT OR IGNORE INTO problems "
+            "(id, subject, sub_subject, knowledge_tags, latex_content, "
+            " error_mark, figure_path, source_image, is_favorite, is_exported, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                problem.id,
+                problem.subject.value,
+                problem.sub_subject,
+                json.dumps(problem.knowledge_tags, ensure_ascii=False),
+                problem.latex_content,
+                problem.error_mark,
+                problem.figure_path,
+                problem.source_image,
+                int(problem.is_favorite),
+                int(problem.is_exported),
+                problem.created_at.isoformat(),
+            ),
             )
             self._conn.commit()
         logger.debug("已添加错题 id=%s subject=%s", problem.id, problem.subject.value)
@@ -273,6 +285,7 @@ def _row_to_problem(row: sqlite3.Row) -> Problem:
         sub_subject=row["sub_subject"],
         knowledge_tags=json.loads(row["knowledge_tags"]),
         latex_content=row["latex_content"],
+        error_mark=row["error_mark"] if "error_mark" in row.keys() else None,
         figure_path=row["figure_path"],
         source_image=row["source_image"],
         is_favorite=bool(row["is_favorite"]),
