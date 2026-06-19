@@ -105,6 +105,35 @@ class ProblemStore:
         self._conn.commit()
         return cur.rowcount > 0
 
+    def update(
+        self,
+        problem_id: str,
+        *,
+        latex_content: str | None = None,
+        subject: Subject | None = None,
+        tags: list[str] | None = None,
+    ) -> bool:
+        """更新错题的 LaTeX 内容/科目/标签（仅更新非 None 字段）。返回是否命中。"""
+        sets: list[str] = []
+        params: list = []
+        if latex_content is not None:
+            sets.append("latex_content = ?")
+            params.append(latex_content)
+        if subject is not None:
+            sets.append("subject = ?")
+            params.append(subject.value)
+        if tags is not None:
+            sets.append("tags = ?")
+            params.append(json.dumps(tags, ensure_ascii=False))
+        if not sets:
+            return False
+        params.append(problem_id)
+        cur = self._conn.execute(
+            f"UPDATE problems SET {', '.join(sets)} WHERE id = ?", params
+        )
+        self._conn.commit()
+        return cur.rowcount > 0
+
     def delete(self, problem_id: str) -> bool:
         cur = self._conn.execute("DELETE FROM problems WHERE id = ?", (problem_id,))
         self._conn.commit()

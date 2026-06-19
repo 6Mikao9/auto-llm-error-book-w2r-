@@ -28,7 +28,7 @@ def assemble_document(
     Args:
         problems: 错题列表
         output_tex: 输出 .tex 路径
-        images_dir: 配图所在目录（用于设置 \graphicspath）
+        images_dir: 配图所在目录（用于设置 \\graphicspath）
     """
     lines: list[str] = []
     lines.append(_load_preamble())

@@ -37,4 +37,47 @@ wrong2right/
 
 ## 快速开始
 
-> 待代码模块建立后补充。
+### 环境准备
+
+```powershell
+# 创建虚拟环境并安装依赖
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
+```
+
+### 配置 API Key
+
+复制 `.env.example` 为 `.env`，填入你的大模型 API Key：
+
+```
+MLLM_API_KEY=sk-你的key
+```
+
+### 命令行使用
+
+```powershell
+# 识别错题并入库
+.\.venv\Scripts\python.exe -m wrong2right.cli add 错题.jpg
+
+# 查看错题统计
+.\.venv\Scripts\python.exe -m wrong2right.cli stats
+
+# 列出错题
+.\.venv\Scripts\python.exe -m wrong2right.cli list
+
+# 导出错题本 PDF
+.\.venv\Scripts\python.exe -m wrong2right.cli export
+```
+
+### 图形界面
+
+```powershell
+.\.venv\Scripts\python.exe -m wrong2right.cli gui
+```
+
+功能：
+- 左栏：按科目分组的错题列表
+- 中栏：原图预览 + LaTeX 编辑器（可微调识别结果、改科目、加易错点标签）
+- 右栏：PDF 实时预览
+- 工具栏：导入图片 / 粘贴截图 / 编译预览 / 按科目导出 / 导出错题本
+- 支持拖拽图片到窗口直接识别

@@ -132,7 +132,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("-o", "--output", default=None, help="输出 PDF 路径")
     p_exp.set_defaults(func=_cmd_export)
 
+    # gui
+    p_gui = sub.add_parser("gui", help="启动图形界面")
+    p_gui.set_defaults(func=_cmd_gui)
+
     return parser
+
+
+def _cmd_gui(args, config) -> int:
+    """启动 PySide6 图形界面。"""
+    from .gui.app import main as gui_main
+
+    return gui_main()
 
 
 def main(argv: list[str] | None = None) -> int:
