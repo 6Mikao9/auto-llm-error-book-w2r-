@@ -114,13 +114,12 @@ class LibraryPage(QWidget):
         self.f_subject.addItem("全部科目", None)
         for s in Subject:
             self.f_subject.addItem(s.value, s)
-        self.f_subject.currentIndexChanged.connect(self._refresh_list)
+        self.f_subject.currentIndexChanged.connect(self._on_subject_filter_changed)
         row1.addWidget(QLabel("科目:"))
         row1.addWidget(self.f_subject)
 
         self.f_sub = QComboBox()
         self.f_sub.addItem("全部子科目", None)
-        self.f_subject.currentIndexChanged.connect(self._update_sub_filter)
         self.f_sub.currentIndexChanged.connect(self._refresh_list)
         row1.addWidget(QLabel("子科目:"))
         row1.addWidget(self.f_sub)
@@ -278,13 +277,17 @@ class LibraryPage(QWidget):
 
     # ---------------- 筛选与列表 ----------------
 
-    def _update_sub_filter(self) -> None:
+    def _on_subject_filter_changed(self) -> None:
+        """科目筛选变化时：更新子科目下拉（blockSignals防级联），再刷新列表。"""
         subj = self.f_subject.currentData()
+        self.f_sub.blockSignals(True)
         self.f_sub.clear()
         self.f_sub.addItem("全部子科目", None)
         if subj:
             for ss in sub_subjects_of(subj):
                 self.f_sub.addItem(ss, ss)
+        self.f_sub.blockSignals(False)
+        self._refresh_list()
 
     def _refresh_list(self) -> None:
         subj = self.f_subject.currentData()

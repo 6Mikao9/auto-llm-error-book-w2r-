@@ -30,13 +30,11 @@ class ImageConfig(BaseModel):
                  成本最低（图片Token少），但bbox可能因服务端缩放而漂移。
     - "square": LANCZOS正方形拉伸 + 32像素对齐 + 像素锁定。
                  bbox精度最高，但图片Token消耗约4倍。
-    - "square_lite": 正方形拉伸但限制到较小分辨率(1280)，精度与成本折中。
+    - "square_lite": 正方形拉伸但限制到较小分辨率，精度与成本折中。
+    resolution: 正方形边长（必须32的倍数），仅 square/square_lite 生效。
     """
     mode: str = "default"  # default / square / square_lite
-    # square 模式最大分辨率
-    square_max: int = 2560
-    # square_lite 模式最大分辨率
-    square_lite_max: int = 1280
+    resolution: int = 1280  # 正方形边长，必须32的倍数
 
 
 class AppConfig(BaseModel):
@@ -44,6 +42,14 @@ class AppConfig(BaseModel):
     latex: LatexConfig = LatexConfig()
     image: ImageConfig = ImageConfig()
     data_dir: Path = Path("data")
+
+
+def _strip_comments(d: dict) -> dict:
+    """递归移除 _comment 开头的键（JSON不支持注释，用_comment字段代替）。"""
+    return {
+        k: v for k, v in d.items()
+        if not k.startswith("_comment") and not k.startswith("_comment_")
+    }
 
 
 def load_config(config_path: Path | None = None) -> AppConfig:
@@ -62,10 +68,13 @@ def load_config(config_path: Path | None = None) -> AppConfig:
             "（可参考 .env.example）。"
         )
 
-    mllm_raw = {**raw.get("mllm", {}), "api_key": api_key}
+    # 过滤注释字段
+    mllm_raw = {**_strip_comments(raw.get("mllm", {})), "api_key": api_key}
+    latex_raw = _strip_comments(raw.get("latex", {}))
+    image_raw = _strip_comments(raw.get("image", {}))
     return AppConfig(
         mllm=MLLMConfig(**mllm_raw),
-        latex=LatexConfig(**raw.get("latex", {})),
-        image=ImageConfig(**raw.get("image", {})),
+        latex=LatexConfig(**latex_raw),
+        image=ImageConfig(**image_raw),
         data_dir=Path(raw.get("data_dir", "data")),
     )

@@ -89,7 +89,7 @@ def _image_to_content(image_path: Path, img_cfg: ImageConfig) -> list:
     mode = img_cfg.mode
 
     if mode == "square":
-        png_bytes, mime, square_size = _preprocess_square(image_path, img_cfg.square_max)
+        png_bytes, mime, square_size = _preprocess_square(image_path, img_cfg.resolution)
         locked_pixels = square_size * square_size
         b64 = base64.b64encode(png_bytes).decode("ascii")
         return [{
@@ -100,7 +100,7 @@ def _image_to_content(image_path: Path, img_cfg: ImageConfig) -> list:
         }]
 
     elif mode == "square_lite":
-        png_bytes, mime, square_size = _preprocess_square(image_path, img_cfg.square_lite_max)
+        png_bytes, mime, square_size = _preprocess_square(image_path, img_cfg.resolution)
         locked_pixels = square_size * square_size
         b64 = base64.b64encode(png_bytes).decode("ascii")
         return [{

@@ -1,15 +1,23 @@
 {
+  "_comment": "AI错题整理助手配置文件。修改后重启程序生效。image.mode可选: default(直接发原图,成本最低)/square(正方形拉伸+像素锁定,精度最高)/square_lite(折中)。image.resolution可选: 480/640/768/960/1280/1536/1792/2048/2560(必须32的倍数,仅square/square_lite生效)",
+
   "mllm": {
+    "_comment": "大模型配置。model可选 qwen3.7-plus / qwen-vl-max 等",
     "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "model": "qwen3.7-plus"
   },
+
   "latex": {
+    "_comment": "LaTeX编译引擎，一般用xelatex",
     "engine": "xelatex"
   },
+
   "image": {
+    "_comment_mode": "default=直接发原图(成本最低,bbox可能漂移) / square=正方形拉伸+像素锁定(精度最高,Token约4倍) / square_lite=正方形拉伸限制低分辨率(折中)",
+    "_comment_resolution": "正方形边长,必须32的倍数。480最省/768省/1280平衡/2560最精。仅square/square_lite生效,default模式忽略",
     "mode": "default",
-    "square_max": 2560,
-    "square_lite_max": 1280
+    "resolution": 1280
   },
+
   "data_dir": "data"
 }
