@@ -47,40 +47,61 @@ class ImportPage(QWidget):
 
         # 提示区
         hint = QLabel(
-            "拖拽错题图片到此处  |  Ctrl+V 粘贴截图  |  点击「选择图片」导入\n"
-            "支持一次拖入多张，将自动排队识别"
+            "📂  拖拽错题图片到此处\n\n"
+            "或  Ctrl+V 粘贴截图  ·  点击下方按钮选择图片\n"
+            "支持一次拖入多张，自动排队识别"
         )
         hint.setAlignment(Qt.AlignCenter)
         hint.setStyleSheet(
-            "QLabel{background:#f0f7ff; border:2px dashed #4a90d9; border-radius:8px;"
-            " padding:30px; font-size:14px; color:#333;}"
+            "QLabel{"
+            "background: #16213e;"
+            "border: 2px dashed #76b900;"
+            "border-radius: 12px;"
+            "padding: 40px;"
+            "font-size: 15px;"
+            "color: #e0e0e0;"
+            "}"
         )
-        hint.setMinimumHeight(140)
+        hint.setMinimumHeight(160)
         layout.addWidget(hint)
 
         # 按钮行
         btn_row = QHBoxLayout()
-        self.btn_file = QPushButton("📁 选择图片")
+        btn_row.setSpacing(10)
+        self.btn_file = QPushButton("📁  选择图片")
+        self.btn_file.setMinimumHeight(36)
         self.btn_file.clicked.connect(self._on_select_files)
         btn_row.addWidget(self.btn_file)
 
-        self.btn_paste = QPushButton("📋 粘贴 (Ctrl+V)")
+        self.btn_paste = QPushButton("📋  粘贴 (Ctrl+V)")
+        self.btn_paste.setMinimumHeight(36)
         self.btn_paste.clicked.connect(self._on_paste)
         btn_row.addWidget(self.btn_paste)
 
-        self.btn_clear = QPushButton("🗑 清空列表")
+        btn_row.addStretch()
+
+        self.btn_clear = QPushButton("🗑  清空列表")
+        self.btn_clear.setMinimumHeight(36)
+        self.btn_clear.setStyleSheet(
+            "QPushButton{background:#3a3a4e; color:#ccc;} QPushButton:hover{background:#4a4a5e;}"
+        )
         self.btn_clear.clicked.connect(self._on_clear)
         btn_row.addWidget(self.btn_clear)
-        btn_row.addStretch()
         layout.addLayout(btn_row)
 
         # 进度条
         self.progress = QProgressBar()
         self.progress.setVisible(False)
+        self.progress.setMinimumHeight(24)
+        self.progress.setTextVisible(True)
         layout.addWidget(self.progress)
 
+        # 处理队列标题
+        queue_title = QLabel("📋 处理队列")
+        queue_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #76b900; padding: 4px 0;")
+        layout.addWidget(queue_title)
+
         # 处理队列列表
-        layout.addWidget(QLabel("处理队列："))
         self.queue_list = QListWidget()
         self.queue_list.setMinimumHeight(200)
         layout.addWidget(self.queue_list, stretch=1)

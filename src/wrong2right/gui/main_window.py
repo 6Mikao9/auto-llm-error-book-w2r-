@@ -30,8 +30,8 @@ class MainWindow(QMainWindow):
     def __init__(self, config: AppConfig):
         super().__init__()
         self.config = config
-        self.setWindowTitle("AI 错题整理助手")
-        self.resize(1320, 860)
+        self.setWindowTitle("错题整理助手  ·  NVIDIA Edition")
+        self.resize(1360, 880)
 
         # 数据库
         self.db_path = (Path.cwd() / config.data_dir / "wrong2right.db").resolve()
