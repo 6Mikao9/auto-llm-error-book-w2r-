@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QEvent
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -33,40 +33,60 @@ _PREVIEW_MAX_WIDTH = 400
 
 
 class FigureStatusLabel(QLabel):
-    """配图状态标签：hover 时在文字附近弹出配图预览。"""
+    """配图状态标签：hover 时在文字附近弹出配图预览浮窗。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._figure_path: str | None = None
-        self._preview_max = 320  # 预览图最大宽/高
+        self._preview_max = 320
+        self._popup: QLabel | None = None
+        self.setMouseTracking(True)
 
     def set_figure_path(self, path: str | None) -> None:
         """设置配图路径，None 表示无配图。"""
         self._figure_path = path
 
-    def event(self, e: QEvent) -> bool:
-        # 鼠标悬停时显示配图预览
-        if e.type() == QEvent.ToolTip and self._figure_path:
-            p = Path(self._figure_path)
-            if p.exists():
-                pixmap = QPixmap(self._figure_path)
-                if not pixmap.isNull():
-                    # 缩放到预览尺寸
-                    scaled = pixmap.scaled(
-                        self._preview_max, self._preview_max,
-                        Qt.KeepAspectRatio, Qt.SmoothTransformation,
-                    )
-                    # 用 QToolTip 显示图片（通过 HTML data URI）
-                    import base64
-                    import io as _io
-                    from PySide6.QtWidgets import QToolTip
-                    buf = _io.BytesIO()
-                    scaled.save(buf, "PNG")
-                    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-                    html = f'<img src="data:image/png;base64,{b64}"/>'
-                    QToolTip.showText(e.globalPos(), html, self)
-                    return True
-        return super().event(e)
+    def enterEvent(self, event) -> None:
+        if self._figure_path and Path(self._figure_path).exists():
+            self._show_preview()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hide_preview()
+        super().leaveEvent(event)
+
+    def _show_preview(self) -> None:
+        """创建独立浮窗显示配图预览。"""
+        self._hide_preview()
+        pixmap = QPixmap(self._figure_path)
+        if pixmap.isNull():
+            return
+        scaled = pixmap.scaled(
+            self._preview_max, self._preview_max,
+            Qt.KeepAspectRatio, Qt.SmoothTransformation,
+        )
+        self._popup = QLabel()
+        self._popup.setPixmap(scaled)
+        self._popup.setWindowFlags(
+            Qt.ToolTip | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        )
+        self._popup.setAttribute(Qt.WA_ShowWithoutActivating)
+        self._popup.setStyleSheet("border: 2px solid #76b900; border-radius: 6px; background: #16213e;")
+        # 定位到标签右下方
+        pos = self.mapToGlobal(self.rect().bottomRight())
+        # 确保不超出屏幕
+        from PySide6.QtGui import QGuiApplication
+        screen = QGuiApplication.primaryScreen().geometry()
+        x = min(pos.x() + 8, screen.right() - scaled.width() - 10)
+        y = min(pos.y() + 4, screen.bottom() - scaled.height() - 10)
+        self._popup.move(x, y)
+        self._popup.show()
+
+    def _hide_preview(self) -> None:
+        if self._popup is not None:
+            self._popup.close()
+            self._popup.deleteLater()
+            self._popup = None
 
 
 class LibraryPage(QWidget):
