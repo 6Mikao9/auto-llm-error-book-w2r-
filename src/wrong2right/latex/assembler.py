@@ -69,21 +69,21 @@ def assemble_document(
     abs_images = images_dir.resolve().as_posix()
     lines.append(rf"\graphicspath{{{{{abs_images}/}}}}")
     lines.append(r"\begin{document}")
-    lines.append(rf"\title{{{title}}}")
-    lines.append(r"\maketitle")
+    # 页眉式小标题（非 \maketitle 大标题）
+    lines.append(rf"\noindent\textbf{{\large {title}}}\vspace{{1em}}\par")
+    lines.append("")
 
     for idx, p in enumerate(problems, start=1):
-        # 标题：科目 / 子科目
-        header = f"第 {idx} 题（{p.subject.value}"
+        # 紧凑题号标题
+        header = f"第 {idx} 题"
         if p.sub_subject:
-            header += f" · {p.sub_subject}"
-        header += "）"
-        lines.append(f"\\section*{{{header}}}")
+            header += f"（{p.sub_subject}）"
+        lines.append(rf"\noindent\textbf{{{header}}}\par")
         lines.append("")
 
         # 收藏标记
         if p.is_favorite:
-            lines.append(r"\noindent\textcolor{red}{$\bigstar$ 收藏}")
+            lines.append(r"\noindent\textcolor{red}{$\bigstar$}")
             lines.append("")
 
         # 清理 LaTeX 内容后插入
@@ -97,15 +97,6 @@ def assemble_document(
             lines.append(r"\centering")
             lines.append(rf"\includegraphics[width=0.6\textwidth]{{{fig_name}}}")
             lines.append(r"\end{figure}")
-            lines.append("")
-
-        if p.knowledge_tags:
-            lines.append(r"\vspace{0.3em}")
-            lines.append(
-                r"\noindent\textcolor{gray}{\small 知识点："
-                + "，".join(p.knowledge_tags)
-                + "}"
-            )
             lines.append("")
 
         lines.append(r"\hrule\vspace{1em}")
