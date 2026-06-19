@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QMimeData
@@ -27,6 +28,7 @@ from ..gui.workbench import Workbench
 from ..gui.workers import CompileWorker, ExtractWorker, run_in_thread
 from ..pipeline import export_to_pdf
 
+logger = logging.getLogger("wrong2right.gui")
 _IMG_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
@@ -88,12 +90,12 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
 
         self.tree = ProblemTree(self.store)
-        self.tree.problem_selected.connect(self._on_problem_selected)
+        self.tree.problem_selected.connect(self._safe(self._on_problem_selected))
         self.tree.count_changed.connect(self._refresh_status)
         splitter.addWidget(self.tree)
 
         self.workbench = Workbench()
-        self.workbench.save_requested.connect(self._on_save)
+        self.workbench.save_requested.connect(self._safe(self._on_save))
         splitter.addWidget(self.workbench)
 
         self.pdf_panel = PdfPreviewPanel()
@@ -135,13 +137,15 @@ class MainWindow(QMainWindow):
         """启动异步识别。"""
         self.statusBar().showMessage(f"正在识别 {Path(image_path).name} …")
         worker = ExtractWorker(image_path, self.config, self.store)
-        worker.finished.connect(self._on_extract_done)
-        worker.failed.connect(self._on_extract_failed)
+        worker.finished.connect(self._safe(self._on_extract_done))
+        worker.failed.connect(self._safe(self._on_extract_failed))
         thread = run_in_thread(worker)
         self._workers.append((worker, thread))
 
     def _on_extract_done(self, problem: Problem) -> None:
-        self.statusBar().showMessage(f"识别完成：{problem.subject.value}（已入库）", 5000)
+        self.statusBar().showMessage(
+            f"识别完成：{problem.subject.value}（已入库）", 5000
+        )
         self._refresh_tree()
         # 自动选中新识别的错题
         self.tree.select_problem(problem.id)
@@ -153,9 +157,13 @@ class MainWindow(QMainWindow):
     # ---------------- 选择与编辑 ----------------
 
     def _on_problem_selected(self, problem_id: str) -> None:
-        problem = self.store.get(problem_id)
-        if problem:
-            self.workbench.load_problem(problem)
+        try:
+            problem = self.store.get(problem_id)
+            if problem:
+                self.workbench.load_problem(problem)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("加载错题时出错: %s", problem_id)
+            self.statusBar().showMessage(f"加载失败: {e}", 5000)
 
     def _on_save(self, pid: str, latex: str, subject_value: str, tags: list[str]) -> None:
         subj = Subject.from_str(subject_value)
@@ -209,14 +217,17 @@ class MainWindow(QMainWindow):
     def _start_compile(self, problems: list[Problem], output_pdf: Path | str) -> None:
         self.statusBar().showMessage(f"正在编译 PDF（{len(problems)} 题）…")
         worker = CompileWorker(problems, self.config, str(output_pdf))
-        worker.finished.connect(self._on_compile_done)
-        worker.failed.connect(self._on_compile_failed)
+        worker.finished.connect(self._safe(self._on_compile_done))
+        worker.failed.connect(self._safe(self._on_compile_failed))
         thread = run_in_thread(worker)
         self._workers.append((worker, thread))
 
     def _on_compile_done(self, pdf_path: str) -> None:
         self.statusBar().showMessage(f"编译完成：{pdf_path}", 5000)
-        self.pdf_panel.load_pdf(pdf_path)
+        try:
+            self.pdf_panel.load_pdf(pdf_path)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("PDF预览加载失败: %s", e)
 
     def _on_compile_failed(self, err: str) -> None:
         self.statusBar().showMessage("编译失败", 5000)
@@ -235,6 +246,16 @@ class MainWindow(QMainWindow):
                 self._start_extract(p)
 
     # ---------------- 辅助 ----------------
+
+    @staticmethod
+    def _safe(slot):
+        """包装 slot 函数，防止未捕获异常导致事件循环崩溃。"""
+        def wrapper(*args, **kwargs):
+            try:
+                slot(*args, **kwargs)
+            except Exception as e:  # noqa: BLE001
+                logger.exception("GUI 异常: %s", e)
+        return wrapper
 
     def _refresh_tree(self) -> None:
         self.tree.reload()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -20,6 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.models import Problem, Subject
+
+logger = logging.getLogger("wrong2right.gui")
+
+# 原图预览最大宽度（像素），防止大图撑爆内存
+_PREVIEW_MAX_WIDTH = 480
 
 
 class Workbench(QWidget):
@@ -78,7 +84,18 @@ class Workbench(QWidget):
         outer.addLayout(btn_row)
 
     def load_problem(self, problem: Problem) -> None:
-        """载入一道错题到工作台。"""
+        """载入一道错题到工作台（带异常保护）。"""
+        try:
+            self._do_load(problem)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Workbench.load_problem 失败: %s", e)
+            self.latex_edit.setPlainText(
+                f"[加载错误] {e}\n\nLaTeX 内容:\n{problem.latex_content}"
+            )
+            self.setEnabled(True)
+
+    def _do_load(self, problem: Problem) -> None:
+        """实际加载逻辑。"""
         self._current = problem
         self.setEnabled(True)
         self.id_label.setText(f"ID: {problem.id}  ({problem.created_at:%Y-%m-%d})")
@@ -92,17 +109,50 @@ class Workbench(QWidget):
         # 标签
         self.tags_edit.setText("，".join(problem.tags))
 
-        # 原图预览
-        pixmap = QPixmap()
+        # 原图预览 — 使用 PIL 先缩小再转 QPixmap，避免内存爆炸
+        self.image_label.clear()  # 清除旧的 pixmap
         img_path = problem.source_image
         if img_path and Path(img_path).exists():
+            try:
+                from PIL import Image
+
+                pil_img = Image.open(img_path)
+                w, h = pil_img.size
+                # 如果原图太大（超过 PREVIEW_MAX_WIDTH 的 2 倍），先缩小再显示
+                if w > _PREVIEW_MAX_WIDTH * 2:
+                    ratio = _PREVIEW_MAX_WIDTH * 2 / w
+                    new_h = int(h * ratio)
+                    pil_img = pil_img.resize(
+                        (_PREVIEW_MAX_WIDTH * 2, new_h), Image.Resampling.LANCZOS
+                    )
+                # PIL → 临时文件 → QPixmap（比直接 load 更可控）
+                import tempfile
+
+                tmp = tempfile.NamedSuffix(suffix=".png", prefix="w2r_preview_")
+                pil_img.convert("RGB").save(str(tmp), "PNG")
+                pixmap = QPixmap(str(tmp))
+                tmp.unlink(missing_ok=True)
+
+                if not pixmap.isNull():
+                    self.image_label.setPixmap(
+                        pixmap.scaledToWidth(_PREVIEW_MAX_WIDTH, Qt.SmoothTransformation)
+                    )
+                    return
+            except ImportError:
+                pass  # Pillow 不可用则 fallback 到原生方式
+            except Exception:  # noqa: BLE001
+                logger.debug("PIL 预处理预览图失败，回退到原生方式")
+
+            # Fallback: 直接用 QPixmap 加载（可能慢但安全）
+            pixmap = QPixmap()
             pixmap.load(img_path)
-        if not pixmap.isNull():
-            self.image_label.setPixmap(
-                pixmap.scaledToWidth(360, Qt.SmoothTransformation)
-            )
-        else:
-            self.image_label.setText("（无法加载原图）")
+            if not pixmap.isNull():
+                self.image_label.setPixmap(
+                    pixmap.scaledToWidth(_PREVIEW_MAX_WIDTH, Qt.SmoothTransformation)
+                )
+                return
+
+        self.image_label.setText("（无法加载原图）")
 
     def clear(self) -> None:
         self._current = None
