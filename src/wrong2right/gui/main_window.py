@@ -80,6 +80,11 @@ class MainWindow(QMainWindow):
         self.act_export_subject.triggered.connect(self._on_export_subject)
         toolbar.addAction(self.act_export_subject)
 
+        self.act_export_new = QAction("导出新错题", self)
+        self.act_export_new.setToolTip("一键导出所有未导出的错题（导出后自动标记）")
+        self.act_export_new.triggered.connect(self._on_export_new)
+        toolbar.addAction(self.act_export_new)
+
         toolbar.addSeparator()
 
         self.act_paste = QAction("粘贴图片(Ctrl+V)", self)
@@ -96,6 +101,8 @@ class MainWindow(QMainWindow):
 
         self.workbench = Workbench()
         self.workbench.save_requested.connect(self._safe(self._on_save))
+        self.workbench.favorite_requested.connect(self._safe(self._on_favorite))
+        self.workbench.delete_requested.connect(self._safe(self._on_delete))
         splitter.addWidget(self.workbench)
 
         self.pdf_panel = PdfPreviewPanel()
@@ -165,11 +172,43 @@ class MainWindow(QMainWindow):
             logger.exception("加载错题时出错: %s", problem_id)
             self.statusBar().showMessage(f"加载失败: {e}", 5000)
 
-    def _on_save(self, pid: str, latex: str, subject_value: str, tags: list[str]) -> None:
+    def _on_save(
+        self, pid: str, latex: str, subject_value: str, sub_subject: str, tags: list[str]
+    ) -> None:
         subj = Subject.from_str(subject_value)
-        self.store.update(pid, latex_content=latex, subject=subj, tags=tags)
+        self.store.update(
+            pid,
+            latex_content=latex,
+            subject=subj,
+            sub_subject=sub_subject or None,
+            knowledge_tags=tags,
+        )
         self.statusBar().showMessage("已保存修改", 3000)
         self._refresh_tree()
+
+    def _on_favorite(self, pid: str) -> None:
+        fav = self.store.toggle_favorite(pid)
+        self.statusBar().showMessage("已收藏" if fav else "已取消收藏", 3000)
+        self.workbench.favorite_btn.setChecked(fav)
+        self.workbench.favorite_btn.setText("★ 已收藏" if fav else "☆ 收藏")
+        self._refresh_tree()
+        # 重新选中保持焦点
+        self.tree.select_problem(pid)
+
+    def _on_delete(self, pid: str) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        reply = QMessageBox.question(
+            self,
+            "确认删除",
+            f"确定删除错题 {pid} 吗？此操作不可撤销。",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            self.store.delete(pid)
+            self.workbench.clear()
+            self.statusBar().showMessage("已删除", 3000)
+            self._refresh_tree()
 
     # ---------------- 编译与导出 ----------------
 
@@ -214,6 +253,44 @@ class MainWindow(QMainWindow):
         if out:
             self._start_compile(problems, out)
 
+    def _on_export_new(self) -> None:
+        """一键导出未导出错题（可选科目），导出后自动标记。"""
+        from PySide6.QtWidgets import QMessageBox
+
+        items = ["全部科目"] + [s.value for s in Subject]
+        choice, ok = QInputDialog.getItem(
+            self, "导出新错题", "选择科目（全部科目则导出所有未导出）：", items, 0, False
+        )
+        if not ok:
+            return
+        subject = None if choice == "全部科目" else Subject.from_str(choice)
+        problems = self.store.list_unexported(subject=subject)
+        if not problems:
+            self.statusBar().showMessage("没有未导出的新错题", 3000)
+            return
+        default_name = f"新错题_{choice}.pdf"
+        out, _ = QFileDialog.getSaveFileName(
+            self, "导出新错题 PDF", default_name, "PDF (*.pdf)"
+        )
+        if not out:
+            return
+        # 编译完成后标记为已导出
+        self._pending_export_ids = [p.id for p in problems]
+        self._start_compile(problems, out)
+
+    def _on_compile_done(self, pdf_path: str) -> None:
+        self.statusBar().showMessage(f"编译完成：{pdf_path}", 5000)
+        # 若是导出新错题流程，则标记已导出
+        pending = getattr(self, "_pending_export_ids", None)
+        if pending:
+            self.store.mark_exported(pending)
+            self._pending_export_ids = None
+            self._refresh_tree()
+        try:
+            self.pdf_panel.load_pdf(pdf_path)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("PDF预览加载失败: %s", e)
+
     def _start_compile(self, problems: list[Problem], output_pdf: Path | str) -> None:
         self.statusBar().showMessage(f"正在编译 PDF（{len(problems)} 题）…")
         worker = CompileWorker(problems, self.config, str(output_pdf))
@@ -221,13 +298,6 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._safe(self._on_compile_failed))
         thread = run_in_thread(worker)
         self._workers.append((worker, thread))
-
-    def _on_compile_done(self, pdf_path: str) -> None:
-        self.statusBar().showMessage(f"编译完成：{pdf_path}", 5000)
-        try:
-            self.pdf_panel.load_pdf(pdf_path)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("PDF预览加载失败: %s", e)
 
     def _on_compile_failed(self, err: str) -> None:
         self.statusBar().showMessage("编译失败", 5000)

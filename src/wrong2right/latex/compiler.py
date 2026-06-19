@@ -33,18 +33,20 @@ def compile_latex(
         LatexCompileError: 编译失败时抛出，附带日志内容
     """
     output_dir.mkdir(parents=True, exist_ok=True)
+    # cwd 设为 tex 所在目录，因此只需传文件名（避免相对/绝对路径混淆）
+    tex_filename = tex_path.name
     cmd = [
         engine,
         "-interaction=nonstopmode",
         "-halt-on-error",
-        f"-output-directory={output_dir}",
-        str(tex_path),
+        f"-output-directory={output_dir.resolve().as_posix()}",
+        tex_filename,
     ]
     result = subprocess.run(
         cmd,
         capture_output=True,
         text=True,
-        cwd=str(tex_path.parent),
+        cwd=str(tex_path.parent.resolve()),
         encoding="utf-8",
         errors="replace",
     )

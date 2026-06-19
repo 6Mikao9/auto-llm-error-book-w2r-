@@ -1,4 +1,4 @@
-"""中栏工作台：原图预览 + LaTeX 编辑器 + 科目/标签编辑 + 保存。"""
+"""中栏工作台：原图预览 + LaTeX 编辑器 + 科目/子科目/知识点/收藏/删除。"""
 
 from __future__ import annotations
 
@@ -20,18 +20,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.models import Problem, Subject
+from ..core.models import Problem, Subject, sub_subjects_of
 
 logger = logging.getLogger("wrong2right.gui")
 
-# 原图预览最大宽度（像素），防止大图撑爆内存
 _PREVIEW_MAX_WIDTH = 480
 
 
 class Workbench(QWidget):
     """错题编辑工作台。"""
 
-    save_requested = Signal(str, str, str, list)   # id, latex, subject_value, tags
+    save_requested = Signal(str, str, str, str, list)
+    # id, latex, subject_value, sub_subject, knowledge_tags
+    favorite_requested = Signal(str)   # id
+    delete_requested = Signal(str)     # id
 
     def __init__(self):
         super().__init__()
@@ -42,15 +44,19 @@ class Workbench(QWidget):
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
 
-        # 顶部：科目 + 标签
+        # 顶部：科目 + 子科目 + 知识点
         form = QFormLayout()
         self.subject_combo = QComboBox()
         for s in Subject:
             self.subject_combo.addItem(s.value, s)
+        self.subject_combo.currentIndexChanged.connect(self._on_subject_changed)
+        self.sub_subject_combo = QComboBox()
+        self.sub_subject_combo.setEditable(True)
         self.tags_edit = QLineEdit()
-        self.tags_edit.setPlaceholderText("多个易错点用逗号分隔")
+        self.tags_edit.setPlaceholderText("多个知识点用逗号分隔，如：二重积分,极坐标")
         form.addRow("科目：", self.subject_combo)
-        form.addRow("易错点：", self.tags_edit)
+        form.addRow("子科目：", self.sub_subject_combo)
+        form.addRow("知识点：", self.tags_edit)
         outer.addLayout(form)
 
         # 中部：左侧原图 + 右侧 LaTeX 编辑器
@@ -73,15 +79,33 @@ class Workbench(QWidget):
         splitter.setStretchFactor(1, 3)
         outer.addWidget(splitter, stretch=1)
 
-        # 底部：保存按钮
+        # 底部：ID + 收藏/删除/保存
         btn_row = QHBoxLayout()
         self.id_label = QLabel("")
         btn_row.addWidget(self.id_label)
         btn_row.addStretch()
+
+        self.favorite_btn = QPushButton("★ 收藏")
+        self.favorite_btn.setCheckable(True)
+        self.favorite_btn.clicked.connect(self._on_favorite)
+        btn_row.addWidget(self.favorite_btn)
+
+        self.delete_btn = QPushButton("删除")
+        self.delete_btn.setStyleSheet("color: #c00;")
+        self.delete_btn.clicked.connect(self._on_delete)
+        btn_row.addWidget(self.delete_btn)
+
         self.save_btn = QPushButton("保存修改")
         self.save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(self.save_btn)
         outer.addLayout(btn_row)
+
+    def _on_subject_changed(self) -> None:
+        """科目变化时刷新子科目下拉选项。"""
+        subj: Subject = self.subject_combo.currentData()
+        self.sub_subject_combo.clear()
+        for ss in sub_subjects_of(subj):
+            self.sub_subject_combo.addItem(ss)
 
     def load_problem(self, problem: Problem) -> None:
         """载入一道错题到工作台（带异常保护）。"""
@@ -95,7 +119,6 @@ class Workbench(QWidget):
             self.setEnabled(True)
 
     def _do_load(self, problem: Problem) -> None:
-        """实际加载逻辑。"""
         self._current = problem
         self.setEnabled(True)
         self.id_label.setText(f"ID: {problem.id}  ({problem.created_at:%Y-%m-%d})")
@@ -105,12 +128,24 @@ class Workbench(QWidget):
         idx = self.subject_combo.findData(problem.subject)
         if idx >= 0:
             self.subject_combo.setCurrentIndex(idx)
+        # 子科目（先刷新选项再设值，editable 兼容任意值）
+        self._on_subject_changed()
+        if problem.sub_subject:
+            i = self.sub_subject_combo.findText(problem.sub_subject)
+            if i >= 0:
+                self.sub_subject_combo.setCurrentIndex(i)
+            else:
+                self.sub_subject_combo.setEditText(problem.sub_subject)
 
-        # 标签
-        self.tags_edit.setText("，".join(problem.tags))
+        # 知识点
+        self.tags_edit.setText("，".join(problem.knowledge_tags))
 
-        # 原图预览 — 使用 PIL 先缩小再转 QPixmap，避免内存爆炸
-        self.image_label.clear()  # 清除旧的 pixmap
+        # 收藏状态
+        self.favorite_btn.setChecked(problem.is_favorite)
+        self.favorite_btn.setText("★ 已收藏" if problem.is_favorite else "☆ 收藏")
+
+        # 原图预览
+        self.image_label.clear()
         img_path = problem.source_image
         if img_path and Path(img_path).exists():
             try:
@@ -118,32 +153,32 @@ class Workbench(QWidget):
 
                 pil_img = Image.open(img_path)
                 w, h = pil_img.size
-                # 如果原图太大（超过 PREVIEW_MAX_WIDTH 的 2 倍），先缩小再显示
                 if w > _PREVIEW_MAX_WIDTH * 2:
                     ratio = _PREVIEW_MAX_WIDTH * 2 / w
-                    new_h = int(h * ratio)
                     pil_img = pil_img.resize(
-                        (_PREVIEW_MAX_WIDTH * 2, new_h), Image.Resampling.LANCZOS
+                        (_PREVIEW_MAX_WIDTH * 2, int(h * ratio)),
+                        Image.Resampling.LANCZOS,
                     )
-                # PIL → 临时文件 → QPixmap（比直接 load 更可控）
                 import tempfile
 
-                tmp = tempfile.NamedSuffix(suffix=".png", prefix="w2r_preview_")
-                pil_img.convert("RGB").save(str(tmp), "PNG")
-                pixmap = QPixmap(str(tmp))
-                tmp.unlink(missing_ok=True)
+                tmp = tempfile.NamedTemporaryFile(
+                    suffix=".png", prefix="w2r_preview_", delete=False
+                )
+                tmp.close()
+                pil_img.convert("RGB").save(tmp.name, "PNG")
+                pixmap = QPixmap(tmp.name)
+                Path(tmp.name).unlink(missing_ok=True)
 
                 if not pixmap.isNull():
                     self.image_label.setPixmap(
-                        pixmap.scaledToWidth(_PREVIEW_MAX_WIDTH, Qt.SmoothTransformation)
+                        pixmap.scaledToWidth(
+                            _PREVIEW_MAX_WIDTH, Qt.SmoothTransformation
+                        )
                     )
                     return
-            except ImportError:
-                pass  # Pillow 不可用则 fallback 到原生方式
             except Exception:  # noqa: BLE001
                 logger.debug("PIL 预处理预览图失败，回退到原生方式")
 
-            # Fallback: 直接用 QPixmap 加载（可能慢但安全）
             pixmap = QPixmap()
             pixmap.load(img_path)
             if not pixmap.isNull():
@@ -167,12 +202,21 @@ class Workbench(QWidget):
         if not self._current:
             return
         subj: Subject = self.subject_combo.currentData()
+        sub = self.sub_subject_combo.currentText().strip() or None
         tags_raw = self.tags_edit.text().strip()
-        # 兼容中英文逗号
         tags = [t.strip() for t in tags_raw.replace("，", ",").split(",") if t.strip()]
         self.save_requested.emit(
             self._current.id,
             self.latex_edit.toPlainText(),
             subj.value,
+            sub or "",
             tags,
         )
+
+    def _on_favorite(self) -> None:
+        if self._current:
+            self.favorite_requested.emit(self._current.id)
+
+    def _on_delete(self) -> None:
+        if self._current:
+            self.delete_requested.emit(self._current.id)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -13,6 +14,8 @@ from PIL import Image
 from ..config import AppConfig
 from ..core.models import ExtractionResult, Subject
 from .prompt import SYSTEM_PROMPT, USER_PROMPT
+
+logger = logging.getLogger("wrong2right.mllm")
 
 
 def _image_to_data_url(image_path: Path) -> str:
@@ -61,6 +64,7 @@ class MLLMExtractor:
 
     def extract(self, image_path: Path) -> ExtractionResult:
         """对单张错题图片进行结构化提取。"""
+        logger.info("开始识别图片: %s", image_path)
         data_url = _image_to_data_url(Path(image_path))
         response = self.client.chat.completions.create(
             model=self.model,
@@ -83,7 +87,13 @@ class MLLMExtractor:
             max_tokens=4096,
         )
         content = response.choices[0].message.content or ""
+        logger.debug("模型原始返回: %s", content[:500])
         data = _extract_json(content)
         # 科目容错转换
-        data["subject"] = Subject.from_str(data.get("subject", "专业课"))
-        return ExtractionResult.model_validate(data)
+        data["subject"] = Subject.from_str(data.get("subject", "其他"))
+        result = ExtractionResult.model_validate(data)
+        logger.info(
+            "识别完成: subject=%s sub=%s tags=%s",
+            result.subject.value, result.sub_subject, result.knowledge_tags,
+        )
+        return result
