@@ -6,5 +6,10 @@
   "latex": {
     "engine": "xelatex"
   },
+  "image": {
+    "mode": "default",
+    "square_max": 2560,
+    "square_lite_max": 1280
+  },
   "data_dir": "data"
 }
