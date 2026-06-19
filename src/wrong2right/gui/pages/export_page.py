@@ -1,18 +1,18 @@
-"""导出页：错题勾选 + 日期/科目筛选 + 导出PDF + 预览。"""
+"""导出页：错题勾选 + 自动导出到 data/exports/ + 历史列表拖拽副本。"""
 
 from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QMimeData, QUrl
+from PySide6.QtGui import QDrag
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -29,8 +29,31 @@ from ...core.storage import ProblemStore
 from ..workers import CompileWorker, run_in_thread
 
 
+class DraggableFileList(QListWidget):
+    """支持拖拽文件到外部（如桌面/文件夹）的列表。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QListWidget.DragOnly)
+        self.setSelectionMode(QListWidget.SingleSelection)
+
+    def startDrag(self, supportedActions):
+        item = self.currentItem()
+        if not item:
+            return
+        file_path = item.data(Qt.UserRole)
+        if not file_path or not Path(file_path).exists():
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(file_path)])
+        drag.setMimeData(mime)
+        drag.exec_(Qt.CopyAction)
+
+
 class ExportPage(QWidget):
-    """错题导出页：选择错题 → 组卷编译 → PDF预览。"""
+    """错题导出页：勾选错题 → 一键导出（自动存管理） → 历史列表拖拽副本。"""
 
     def __init__(self, config: AppConfig, store: ProblemStore):
         super().__init__()
@@ -38,15 +61,17 @@ class ExportPage(QWidget):
         self.store = store
         self._workers: list = []
         self._pending_export_ids: list[str] | None = None
+        self._exports_dir = (Path.cwd() / config.data_dir / "exports").resolve()
+        self._exports_dir.mkdir(parents=True, exist_ok=True)
         self._build_ui()
         self._refresh_list()
+        self._refresh_history()
 
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
 
         # ===== 筛选区 =====
         filter_row = QHBoxLayout()
-
         self.f_subject = QComboBox()
         self.f_subject.addItem("全部科目", None)
         for s in Subject:
@@ -56,6 +81,7 @@ class ExportPage(QWidget):
         filter_row.addWidget(self.f_subject)
 
         self.f_unexported_only = QCheckBox("仅未导出")
+        self.f_unexported_only.setChecked(True)
         self.f_unexported_only.stateChanged.connect(self._refresh_list)
         filter_row.addWidget(self.f_unexported_only)
 
@@ -88,7 +114,7 @@ class ExportPage(QWidget):
 
         outer.addLayout(filter_row)
 
-        # ===== 列表 + 预览 Splitter =====
+        # ===== 上方：错题勾选 + PDF预览 =====
         splitter = QSplitter(Qt.Horizontal)
 
         # 左：错题勾选列表
@@ -100,7 +126,6 @@ class ExportPage(QWidget):
         self.check_list = QListWidget()
         list_layout.addWidget(self.check_list, stretch=1)
 
-        # 导出按钮区
         export_row = QHBoxLayout()
         self.count_label = QLabel("已选: 0")
         export_row.addWidget(self.count_label)
@@ -130,12 +155,23 @@ class ExportPage(QWidget):
         splitter.addWidget(pdf_box)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
-        outer.addWidget(splitter, stretch=1)
+        outer.addWidget(splitter, stretch=2)
 
-        # 列表项变化时更新计数
+        # ===== 下方：导出历史（可拖拽副本） =====
+        history_box = QWidget()
+        h_layout = QVBoxLayout(history_box)
+        h_layout.setContentsMargins(0, 0, 0, 0)
+        h_label = QLabel("📋 已导出文件（拖拽到桌面/文件夹即可复制副本）")
+        h_layout.addWidget(h_label)
+        self.history_list = DraggableFileList()
+        self.history_list.setMaximumHeight(120)
+        self.history_list.itemDoubleClicked.connect(self._on_history_double)
+        h_layout.addWidget(self.history_list)
+        outer.addWidget(history_box)
+
         self.check_list.itemChanged.connect(self._update_count)
 
-    # ---------------- 列表管理 ----------------
+    # ---------------- 错题列表 ----------------
 
     def _refresh_list(self) -> None:
         subj = self.f_subject.currentData()
@@ -148,7 +184,6 @@ class ExportPage(QWidget):
         else:
             problems = self.store.list(subject=subj, limit=10000)
 
-        # 日期过滤
         filtered = [p for p in problems if date_from <= p.created_at.date() <= date_to]
 
         self.check_list.blockSignals(True)
@@ -169,7 +204,10 @@ class ExportPage(QWidget):
 
     def _update_count(self) -> None:
         total = self.check_list.count()
-        selected = sum(1 for i in range(total) if self.check_list.item(i).checkState() == Qt.Checked)
+        selected = sum(
+            1 for i in range(total)
+            if self.check_list.item(i).checkState() == Qt.Checked
+        )
         self.list_label.setText(f"勾选要导出的错题 ({selected}/{total})")
         self.count_label.setText(f"已选: {selected}")
 
@@ -197,7 +235,7 @@ class ExportPage(QWidget):
         self.check_list.blockSignals(False)
         self._update_count()
 
-    # ---------------- 导出 ----------------
+    # ---------------- 导出（自动管理路径） ----------------
 
     def _on_export(self) -> None:
         selected_ids = []
@@ -213,22 +251,22 @@ class ExportPage(QWidget):
         if not problems:
             return
 
-        default_name = f"错题本_{datetime.now():%Y%m%d_%H%M}.pdf"
-        out, _ = QFileDialog.getSaveFileName(self, "导出 PDF", default_name, "PDF (*.pdf)")
-        if not out:
-            return
+        # 自动生成文件名，存入 data/exports/，不弹对话框
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        count = len(problems)
+        subj_str = problems[0].subject.value if len(problems) == 1 else "混合"
+        out = self._exports_dir / f"错题本_{subj_str}_{count}题_{ts}.pdf"
 
-        self.pdf_status.setText(f"正在编译 {len(problems)} 道错题...")
+        self.pdf_status.setText(f"正在编译 {count} 道错题...")
         self._pending_export_ids = selected_ids
-        worker = CompileWorker(problems, self.config, out)
+        worker = CompileWorker(problems, self.config, str(out))
         worker.finished.connect(self._on_compile_done)
         worker.failed.connect(self._on_compile_fail)
         thread = run_in_thread(worker)
         self._workers.append((worker, thread))
 
     def _on_compile_done(self, pdf_path: str) -> None:
-        self.pdf_status.setText(f"编译完成: {pdf_path}")
-        # 标记已导出
+        self.pdf_status.setText(f"✅ 已导出: {Path(pdf_path).name}（拖拽下方列表到桌面复制）")
         if self._pending_export_ids:
             self.store.mark_exported(self._pending_export_ids)
             self._pending_export_ids = None
@@ -240,13 +278,37 @@ class ExportPage(QWidget):
                 status = self.pdf_doc.load(str(p))
                 if status == QPdfDocument.Status.Ready:
                     self.pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
-        except Exception as e:
-            self.pdf_status.setText(f"预览加载失败: {e}")
+        except Exception:
+            pass
+        self._refresh_history()
 
     def _on_compile_fail(self, err: str) -> None:
         self.pdf_status.setText(f"编译失败: {err}")
         self._pending_export_ids = None
 
+    # ---------------- 导出历史 ----------------
+
+    def _refresh_history(self) -> None:
+        """扫描 exports 目录，列出所有 PDF（按时间倒序）。"""
+        self.history_list.clear()
+        pdfs = sorted(self._exports_dir.glob("*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in pdfs:
+            size_kb = p.stat().st_size / 1024
+            mtime = datetime.fromtimestamp(p.stat().st_mtime)
+            text = f"📄 {p.name}  ({size_kb:.0f}KB, {mtime:%m-%d %H:%M})"
+            item = QListWidgetItem(text)
+            item.setData(Qt.UserRole, str(p))
+            self.history_list.addItem(item)
+
+    def _on_history_double(self, item: QListWidgetItem) -> None:
+        """双击历史项：加载到预览。"""
+        path = item.data(Qt.UserRole)
+        if path and Path(path).exists():
+            status = self.pdf_doc.load(str(path))
+            if status == QPdfDocument.Status.Ready:
+                self.pdf_view.setPageMode(QPdfView.PageMode.MultiPage)
+                self.pdf_status.setText(f"预览: {Path(path).name}")
+
     def refresh(self) -> None:
-        """外部调用刷新。"""
         self._refresh_list()
+        self._refresh_history()

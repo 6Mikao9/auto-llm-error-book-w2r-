@@ -106,10 +106,6 @@ class LibraryPage(QWidget):
         row2.addWidget(self.btn_refresh)
         f_layout.addLayout(row2)
 
-        filter_box.setObjectName("filterBox")
-        filter_box.setStyleSheet(
-            "#filterBox{background:#fafafa; border:1px solid #e0e0e0; border-radius:4px;}"
-        )
         outer.addWidget(filter_box)
 
         # ===== 列表 + 详情 Splitter =====
