@@ -6,7 +6,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QEvent
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -30,6 +30,43 @@ from ...core.storage import ProblemStore
 logger = logging.getLogger("wrong2right.gui")
 
 _PREVIEW_MAX_WIDTH = 400
+
+
+class FigureStatusLabel(QLabel):
+    """配图状态标签：hover 时在文字附近弹出配图预览。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._figure_path: str | None = None
+        self._preview_max = 320  # 预览图最大宽/高
+
+    def set_figure_path(self, path: str | None) -> None:
+        """设置配图路径，None 表示无配图。"""
+        self._figure_path = path
+
+    def event(self, e: QEvent) -> bool:
+        # 鼠标悬停时显示配图预览
+        if e.type() == QEvent.ToolTip and self._figure_path:
+            p = Path(self._figure_path)
+            if p.exists():
+                pixmap = QPixmap(self._figure_path)
+                if not pixmap.isNull():
+                    # 缩放到预览尺寸
+                    scaled = pixmap.scaled(
+                        self._preview_max, self._preview_max,
+                        Qt.KeepAspectRatio, Qt.SmoothTransformation,
+                    )
+                    # 用 QToolTip 显示图片（通过 HTML data URI）
+                    import base64
+                    import io as _io
+                    from PySide6.QtWidgets import QToolTip
+                    buf = _io.BytesIO()
+                    scaled.save(buf, "PNG")
+                    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+                    html = f'<img src="data:image/png;base64,{b64}"/>'
+                    QToolTip.showText(e.globalPos(), html, self)
+                    return True
+        return super().event(e)
 
 
 class LibraryPage(QWidget):
@@ -183,7 +220,8 @@ class LibraryPage(QWidget):
         # 配图操作行
         fig_row = QHBoxLayout()
         fig_row.addWidget(QLabel("配图:"))
-        self.d_fig_status = QLabel("无")
+        self.d_fig_status = FigureStatusLabel()
+        self.d_fig_status.setText("无")
         self.d_fig_status.setStyleSheet("color:#888;")
         fig_row.addWidget(self.d_fig_status)
         fig_row.addStretch()
@@ -318,9 +356,11 @@ class LibraryPage(QWidget):
         if problem.figure_path and Path(problem.figure_path).exists():
             self.d_fig_status.setText(f"已有配图: {Path(problem.figure_path).name}")
             self.d_fig_status.setStyleSheet("color:#76b900;")
+            self.d_fig_status.set_figure_path(problem.figure_path)
         else:
             self.d_fig_status.setText("无配图")
             self.d_fig_status.setStyleSheet("color:#888;")
+            self.d_fig_status.set_figure_path(None)
 
     def _load_image(self, img_path: str) -> None:
         self.d_image.clear()
@@ -370,6 +410,7 @@ class LibraryPage(QWidget):
                 self._current = self.store.get(self._current.id)
                 self.d_fig_status.setText(f"已裁剪: {Path(out_path).name}")
                 self.d_fig_status.setStyleSheet("color:#76b900;")
+                self.d_fig_status.set_figure_path(out_path)
 
     def _delete_figure(self) -> None:
         """删除当前题目的配图。"""
@@ -386,6 +427,7 @@ class LibraryPage(QWidget):
             self._current = self.store.get(self._current.id)
             self.d_fig_status.setText("无配图")
             self.d_fig_status.setStyleSheet("color:#888;")
+            self.d_fig_status.set_figure_path(None)
 
     def _save(self) -> None:
         if not self._current:
