@@ -158,8 +158,8 @@ class MainWindow(QMainWindow):
         self.tree.select_problem(problem.id)
 
     def _on_extract_failed(self, err: str) -> None:
-        self.statusBar().showMessage("识别失败", 5000)
-        QMessageBox.warning(self, "识别失败", err)
+        self.statusBar().showMessage("处理失败", 5000)
+        QMessageBox.warning(self, "处理失败", err)
 
     # ---------------- 选择与编辑 ----------------
 

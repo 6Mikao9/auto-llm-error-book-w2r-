@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
@@ -11,6 +13,8 @@ from ..core.models import Problem
 from ..core.storage import ProblemStore
 from ..pipeline import export_to_pdf
 from ..pipeline import process_image
+
+logger = logging.getLogger("wrong2right.gui.worker")
 
 
 class ExtractWorker(QObject):
@@ -26,6 +30,7 @@ class ExtractWorker(QObject):
         self.store = store
 
     def run(self) -> None:
+        logger.info("Worker 开始处理图片: %s", self.image_path)
         try:
             problem = process_image(
                 self.image_path,
@@ -33,9 +38,12 @@ class ExtractWorker(QObject):
                 store=self.store,
                 compile_preview=False,
             )
+            logger.info("Worker 处理完成: id=%s", problem.id)
             self.finished.emit(problem)
         except Exception as e:  # noqa: BLE001
-            self.failed.emit(str(e))
+            tb = traceback.format_exc()
+            logger.error("Worker 处理失败:\n%s", tb)
+            self.failed.emit(f"{e}\n\n[详细日志见 data/logs/app.log]")
 
 
 class CompileWorker(QObject):
@@ -56,11 +64,15 @@ class CompileWorker(QObject):
         self.output_pdf = output_pdf
 
     def run(self) -> None:
+        logger.info("Worker 开始编译 %d 道错题", len(self.problems))
         try:
             pdf_path = export_to_pdf(self.problems, self.config, self.output_pdf)
+            logger.info("Worker 编译完成: %s", pdf_path)
             self.finished.emit(str(pdf_path))
         except Exception as e:  # noqa: BLE001
-            self.failed.emit(str(e))
+            tb = traceback.format_exc()
+            logger.error("Worker 编译失败:\n%s", tb)
+            self.failed.emit(f"{e}\n\n[详细日志见 data/logs/app.log]")
 
 
 def run_in_thread(worker: QObject) -> QThread:

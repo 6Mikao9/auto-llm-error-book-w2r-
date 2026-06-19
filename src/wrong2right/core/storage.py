@@ -1,10 +1,11 @@
-"""SQLite 错题存储层（支持子科目/知识点/收藏/导出状态）。"""
+"""SQLite 错题存储层（支持子科目/知识点/收藏/导出状态，线程安全）。"""
 
 from __future__ import annotations
 
 import json
 import logging
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -34,12 +35,17 @@ CREATE INDEX IF NOT EXISTS idx_problems_created ON problems(created_at);
 
 
 class ProblemStore:
-    """错题库 CRUD。"""
+    """错题库 CRUD（线程安全，可在 GUI 子线程中调用）。"""
 
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.db_path))
+        # check_same_thread=False 允许跨线程使用连接，
+        # 配合 _lock 互斥锁保证并发安全（GUI worker 子线程会访问）
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(
+            str(self.db_path), check_same_thread=False
+        )
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
@@ -55,31 +61,33 @@ class ProblemStore:
 
     def add(self, problem: Problem) -> None:
         """新增一道错题。若 id 已存在则忽略。"""
-        self._conn.execute(
-            "INSERT OR IGNORE INTO problems "
-            "(id, subject, sub_subject, knowledge_tags, latex_content, "
-            " figure_path, source_image, is_favorite, is_exported, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                problem.id,
-                problem.subject.value,
-                problem.sub_subject,
-                json.dumps(problem.knowledge_tags, ensure_ascii=False),
-                problem.latex_content,
-                problem.figure_path,
-                problem.source_image,
-                int(problem.is_favorite),
-                int(problem.is_exported),
-                problem.created_at.isoformat(),
-            ),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO problems "
+                "(id, subject, sub_subject, knowledge_tags, latex_content, "
+                " figure_path, source_image, is_favorite, is_exported, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    problem.id,
+                    problem.subject.value,
+                    problem.sub_subject,
+                    json.dumps(problem.knowledge_tags, ensure_ascii=False),
+                    problem.latex_content,
+                    problem.figure_path,
+                    problem.source_image,
+                    int(problem.is_favorite),
+                    int(problem.is_exported),
+                    problem.created_at.isoformat(),
+                ),
+            )
+            self._conn.commit()
         logger.debug("已添加错题 id=%s subject=%s", problem.id, problem.subject.value)
 
     def get(self, problem_id: str) -> Problem | None:
-        row = self._conn.execute(
-            "SELECT * FROM problems WHERE id = ?", (problem_id,)
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM problems WHERE id = ?", (problem_id,)
+            ).fetchone()
         return _row_to_problem(row) if row else None
 
     def list(
@@ -102,28 +110,30 @@ class ProblemStore:
             clauses.append("is_favorite = 1")
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         params.append(limit)
-        rows = self._conn.execute(
-            f"SELECT * FROM problems{where} ORDER BY created_at DESC LIMIT ?",
-            params,
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM problems{where} ORDER BY created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
         return [_row_to_problem(r) for r in rows]
 
     def list_unexported(
         self, subject: Subject | None = None, limit: int = 10000
     ) -> list[Problem]:
         """列出未导出的错题（可按科目过滤）。"""
-        if subject is None:
-            rows = self._conn.execute(
-                "SELECT * FROM problems WHERE is_exported = 0 "
-                "ORDER BY created_at ASC LIMIT ?",
-                (limit,),
-            ).fetchall()
-        else:
-            rows = self._conn.execute(
-                "SELECT * FROM problems WHERE is_exported = 0 AND subject = ? "
-                "ORDER BY created_at ASC LIMIT ?",
-                (subject.value, limit),
-            ).fetchall()
+        with self._lock:
+            if subject is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM problems WHERE is_exported = 0 "
+                    "ORDER BY created_at ASC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM problems WHERE is_exported = 0 AND subject = ? "
+                    "ORDER BY created_at ASC LIMIT ?",
+                    (subject.value, limit),
+                ).fetchall()
         return [_row_to_problem(r) for r in rows]
 
     def list_by_ids(self, ids: list[str]) -> list[Problem]:
@@ -131,9 +141,10 @@ class ProblemStore:
         if not ids:
             return []
         placeholders = ",".join("?" * len(ids))
-        rows = self._conn.execute(
-            f"SELECT * FROM problems WHERE id IN ({placeholders})", ids
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM problems WHERE id IN ({placeholders})", ids
+            ).fetchall()
         by_id = {r["id"]: _row_to_problem(r) for r in rows}
         return [by_id[i] for i in ids if i in by_id]
 
@@ -164,24 +175,26 @@ class ProblemStore:
         if not sets:
             return False
         params.append(problem_id)
-        cur = self._conn.execute(
-            f"UPDATE problems SET {', '.join(sets)} WHERE id = ?", params
-        )
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE problems SET {', '.join(sets)} WHERE id = ?", params
+            )
+            self._conn.commit()
         return cur.rowcount > 0
 
     def toggle_favorite(self, problem_id: str) -> bool:
         """切换收藏状态，返回切换后是否为收藏。"""
-        cur = self._conn.execute(
-            "UPDATE problems SET is_favorite = 1 - is_favorite WHERE id = ?",
-            (problem_id,),
-        )
-        self._conn.commit()
-        if cur.rowcount == 0:
-            return False
-        row = self._conn.execute(
-            "SELECT is_favorite FROM problems WHERE id = ?", (problem_id,)
-        ).fetchone()
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE problems SET is_favorite = 1 - is_favorite WHERE id = ?",
+                (problem_id,),
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return False
+            row = self._conn.execute(
+                "SELECT is_favorite FROM problems WHERE id = ?", (problem_id,)
+            ).fetchone()
         fav = bool(row["is_favorite"]) if row else False
         logger.debug("切换收藏 id=%s -> %s", problem_id, fav)
         return fav
@@ -191,53 +204,58 @@ class ProblemStore:
         if not problem_ids:
             return 0
         placeholders = ",".join("?" * len(problem_ids))
-        cur = self._conn.execute(
-            f"UPDATE problems SET is_exported = 1 WHERE id IN ({placeholders})",
-            problem_ids,
-        )
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE problems SET is_exported = 1 WHERE id IN ({placeholders})",
+                problem_ids,
+            )
+            self._conn.commit()
         logger.info("标记 %d 道错题为已导出", cur.rowcount)
         return cur.rowcount
 
     def reset_export_status(self, subject: Subject | None = None) -> int:
         """重置导出状态（全部或某科目）。返回受影响行数。"""
-        if subject is None:
-            cur = self._conn.execute("UPDATE problems SET is_exported = 0")
-        else:
-            cur = self._conn.execute(
-                "UPDATE problems SET is_exported = 0 WHERE subject = ?",
-                (subject.value,),
-            )
-        self._conn.commit()
+        with self._lock:
+            if subject is None:
+                cur = self._conn.execute("UPDATE problems SET is_exported = 0")
+            else:
+                cur = self._conn.execute(
+                    "UPDATE problems SET is_exported = 0 WHERE subject = ?",
+                    (subject.value,),
+                )
+            self._conn.commit()
         return cur.rowcount
 
     def delete(self, problem_id: str) -> bool:
-        cur = self._conn.execute("DELETE FROM problems WHERE id = ?", (problem_id,))
-        self._conn.commit()
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM problems WHERE id = ?", (problem_id,))
+            self._conn.commit()
         ok = cur.rowcount > 0
         if ok:
             logger.debug("已删除错题 id=%s", problem_id)
         return ok
 
     def count(self, subject: Subject | None = None) -> int:
-        if subject is None:
-            row = self._conn.execute("SELECT COUNT(*) AS c FROM problems").fetchone()
-        else:
-            row = self._conn.execute(
-                "SELECT COUNT(*) AS c FROM problems WHERE subject = ?",
-                (subject.value,),
-            ).fetchone()
+        with self._lock:
+            if subject is None:
+                row = self._conn.execute("SELECT COUNT(*) AS c FROM problems").fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS c FROM problems WHERE subject = ?",
+                    (subject.value,),
+                ).fetchone()
         return row["c"]
 
     def stats(self) -> dict[str, dict]:
         """各科目统计：数量 + 未导出数 + 收藏数。"""
-        rows = self._conn.execute(
-            "SELECT subject, "
-            "COUNT(*) AS total, "
-            "SUM(is_exported = 0) AS unexported, "
-            "SUM(is_favorite = 1) AS favorites "
-            "FROM problems GROUP BY subject"
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT subject, "
+                "COUNT(*) AS total, "
+                "SUM(is_exported = 0) AS unexported, "
+                "SUM(is_favorite = 1) AS favorites "
+                "FROM problems GROUP BY subject"
+            ).fetchall()
         return {
             r["subject"]: {
                 "total": r["total"],
