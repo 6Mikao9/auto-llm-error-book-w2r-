@@ -1,0 +1,155 @@
+# ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+*.egg
+develop-eggs/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.manifest
+*.spec
+pip-wheel-metadata/
+MANIFEST
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Package managers
+Pipfile.lock
+poetry.lock
+
+# Testing / linting / type checking caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyre/
+.pytype/
+.dmypy.json
+dmypy.json
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+*.cover
+.hypothesis/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# Environment variables / secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ============================================================
+# Deep Learning / Model weights  (边缘YOLO / 云端Qwen3-VL / LSTM)
+# ============================================================
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.tflite
+*.mlmodel
+*.weights
+*.bin
+*.safetensors
+*.gguf
+*.param
+*.pb
+*.h5
+*.tflite
+
+# Checkpoints / training runs
+runs/
+wandb/
+mlruns/
+outputs/
+checkpoints/
+lightning_logs/
+
+# ============================================================
+# Datasets  (ROI数据、错题图片、设备时序数据等)
+# ============================================================
+data/
+datasets/
+raw_data/
+processed_data/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+
+# Large media files (保留 docs 下的图, 忽略根目录大文件)
+/*.mp4
+/*.avi
+/*.mov
+/*.mkv
+
+# ============================================================
+# Logs
+# ============================================================
+logs/
+*.log
+log/
+
+# ============================================================
+# IDE / Editors
+# ============================================================
+# VS Code (保留 launch.json 等团队配置? 默认忽略整个目录, 按需调整)
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+
+# ============================================================
+# Operating System
+# ============================================================
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ============================================================
+# 工具 / AI 助手
+# ============================================================
+# CodeBuddy / WorkBuddy 工作区数据(非项目源码)
+.codebuddy/
+.workbuddy/
+
+# 临时文件
+*.tmp
+*.bak
+*.orig
