@@ -180,6 +180,23 @@ class LibraryPage(QWidget):
         mid.setStretchFactor(1, 3)
         layout.addWidget(mid, stretch=1)
 
+        # 配图操作行
+        fig_row = QHBoxLayout()
+        fig_row.addWidget(QLabel("配图:"))
+        self.d_fig_status = QLabel("无")
+        self.d_fig_status.setStyleSheet("color:#888;")
+        fig_row.addWidget(self.d_fig_status)
+        fig_row.addStretch()
+        self.btn_crop = QPushButton("✂ 手动裁剪原图")
+        self.btn_crop.setToolTip("在原图上拖拽选区，手动裁剪配图")
+        self.btn_crop.clicked.connect(self._manual_crop)
+        fig_row.addWidget(self.btn_crop)
+        self.btn_del_fig = QPushButton("🗑 删除配图")
+        self.btn_del_fig.setToolTip("移除当前题目的配图")
+        self.btn_del_fig.clicked.connect(self._delete_figure)
+        fig_row.addWidget(self.btn_del_fig)
+        layout.addLayout(fig_row)
+
         # 底部按钮
         btn_row = QHBoxLayout()
         self.d_info = QLabel("")
@@ -272,7 +289,8 @@ class LibraryPage(QWidget):
 
     def _set_detail_enabled(self, enabled: bool) -> None:
         for w in [self.d_subject, self.d_sub, self.d_tags, self.d_latex,
-                  self.btn_save, self.btn_del, self.btn_fav]:
+                  self.btn_save, self.btn_del, self.btn_fav,
+                  self.btn_crop, self.btn_del_fig]:
             w.setEnabled(enabled)
 
     def _load_detail(self, problem: Problem) -> None:
@@ -296,6 +314,13 @@ class LibraryPage(QWidget):
         self.btn_fav.setChecked(problem.is_favorite)
         self.btn_fav.setText("★ 已收藏" if problem.is_favorite else "☆ 收藏")
         self._load_image(problem.source_image)
+        # 更新配图状态
+        if problem.figure_path and Path(problem.figure_path).exists():
+            self.d_fig_status.setText(f"已有配图: {Path(problem.figure_path).name}")
+            self.d_fig_status.setStyleSheet("color:#76b900;")
+        else:
+            self.d_fig_status.setText("无配图")
+            self.d_fig_status.setStyleSheet("color:#888;")
 
     def _load_image(self, img_path: str) -> None:
         self.d_image.clear()
@@ -326,6 +351,41 @@ class LibraryPage(QWidget):
             self.d_image.setPixmap(pix.scaledToWidth(_PREVIEW_MAX_WIDTH, Qt.SmoothTransformation))
         else:
             self.d_image.setText("（无法加载原图）")
+
+    def _manual_crop(self) -> None:
+        """打开裁剪对话框，在原图上手动选区裁剪配图。"""
+        if not self._current or not self._current.source_image:
+            return
+        if not Path(self._current.source_image).exists():
+            return
+        from pathlib import Path as P
+        images_dir = P.cwd() / "data" / "images"
+        from ..crop_dialog import CropDialog
+
+        dialog = CropDialog(self._current.source_image, images_dir, self)
+        if dialog.exec() == CropDialog.Accepted:
+            out_path = dialog.get_output_path()
+            if out_path:
+                self.store.update(self._current.id, figure_path=out_path)
+                self._current = self.store.get(self._current.id)
+                self.d_fig_status.setText(f"已裁剪: {Path(out_path).name}")
+                self.d_fig_status.setStyleSheet("color:#76b900;")
+
+    def _delete_figure(self) -> None:
+        """删除当前题目的配图。"""
+        if not self._current:
+            return
+        from PySide6.QtWidgets import QMessageBox
+
+        reply = QMessageBox.question(
+            self, "删除配图", "确定删除该题目的配图吗？（不影响错题本身）",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            self.store.update(self._current.id, clear_figure=True)
+            self._current = self.store.get(self._current.id)
+            self.d_fig_status.setText("无配图")
+            self.d_fig_status.setStyleSheet("color:#888;")
 
     def _save(self) -> None:
         if not self._current:

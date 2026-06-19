@@ -168,8 +168,14 @@ class ProblemStore:
         subject: Subject | None = None,
         sub_subject: str | None = None,
         knowledge_tags: list[str] | None = None,
+        figure_path: str | None = None,
+        clear_figure: bool = False,
     ) -> bool:
-        """更新错题内容（仅更新非 None 字段）。返回是否命中。"""
+        """更新错题内容（仅更新非 None 字段）。返回是否命中。
+
+        Args:
+            clear_figure: 为 True 时将 figure_path 设为 NULL（删除配图）
+        """
         sets: list[str] = []
         params: list = []
         if latex_content is not None:
@@ -184,6 +190,11 @@ class ProblemStore:
         if knowledge_tags is not None:
             sets.append("knowledge_tags = ?")
             params.append(json.dumps(knowledge_tags, ensure_ascii=False))
+        if figure_path is not None:
+            sets.append("figure_path = ?")
+            params.append(figure_path)
+        if clear_figure:
+            sets.append("figure_path = NULL")
         if not sets:
             return False
         params.append(problem_id)
